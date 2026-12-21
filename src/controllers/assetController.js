@@ -42,6 +42,8 @@ async function listAssets(req, res) {
       whereClause.location_id = myLocId;
     }
 
+    const statsWhereBase = { ...whereClause };
+
     if (search) {
       whereClause[Op.or] = [
         { name: { [Op.like]: `%${search}%` } },
@@ -58,6 +60,13 @@ async function listAssets(req, res) {
     }
 
     queryOptions.where = whereClause;
+
+    const [totalAssetsCount, availableAssetsCount, allocatedAssetsCount, maintenanceAssetsCount] = await Promise.all([
+      Asset.count({ where: statsWhereBase }),
+      Asset.count({ where: { ...statsWhereBase, status: 'available' } }),
+      Asset.count({ where: { ...statsWhereBase, status: 'allocated' } }),
+      Asset.count({ where: { ...statsWhereBase, status: 'maintenance' } })
+    ]);
 
     let assets, total;
     if (paginate) {
@@ -116,6 +125,12 @@ async function listAssets(req, res) {
       allocationHistory,
       users,
       locations,
+      stats: {
+        totalAssets: totalAssetsCount,
+        availableAssets: availableAssetsCount,
+        allocatedAssets: allocatedAssetsCount,
+        maintenanceAssets: maintenanceAssetsCount
+      },
       pagination: paginate ? {
         page,
         limit,

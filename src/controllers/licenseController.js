@@ -379,6 +379,13 @@ async function listLicenses(req, res) {
 
     queryOptions.where = whereClause;
 
+    const [totalLicensesCount, availableLicensesCount, activeLicensesCount, expiredLicensesCount] = await Promise.all([
+      SoftwareLicense.count(),
+      SoftwareLicense.count({ where: { status: 'available' } }),
+      SoftwareLicense.count({ where: { status: 'active' } }),
+      SoftwareLicense.count({ where: { status: 'expired' } })
+    ]);
+
     let licenses, total;
     if (paginate) {
       queryOptions.limit = limit;
@@ -397,6 +404,12 @@ async function listLicenses(req, res) {
     return res.json({
       licenses,
       users,
+      stats: {
+        totalLicenses: totalLicensesCount,
+        availableLicenses: availableLicensesCount,
+        activeLicenses: activeLicensesCount,
+        expiredLicenses: expiredLicensesCount
+      },
       pagination: paginate ? {
         page,
         limit,
