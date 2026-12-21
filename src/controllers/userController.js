@@ -29,16 +29,16 @@ async function listUsers(req, res) {
           as: 'allocations',
           where: { status: 'active' },
           required: false,
+          separate: true,
           include: [
             {
               model: Asset,
               as: 'asset',
-              attributes: ['id', 'asset_tag', 'name', 'brand', 'model', 'category', 'status']
+              attributes: ['id', 'asset_tag', 'name', 'brand', 'type', 'status']
             }
           ]
         }
       ],
-      distinct: true,
       order: [['name', 'ASC']]
     };
 
