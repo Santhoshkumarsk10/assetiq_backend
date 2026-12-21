@@ -246,10 +246,6 @@ async function getInventoryDataHelper(user, body) {
     whereClause.type = type;
   }
 
-  if (status) {
-    whereClause.status = status;
-  }
-
   if (search) {
     whereClause[Op.or] = [
       { name: { [Op.like]: `%${search}%` } },
@@ -263,6 +259,12 @@ async function getInventoryDataHelper(user, body) {
     whereClause.created_at = {};
     if (startDate) whereClause.created_at[Op.gte] = new Date(startDate);
     if (endDate) whereClause.created_at[Op.lte] = new Date(endDate + 'T23:59:59');
+  }
+
+  const statsWhereBase = { ...whereClause };
+
+  if (status) {
+    whereClause.status = status;
   }
 
   queryOptions.where = whereClause;
@@ -280,9 +282,9 @@ async function getInventoryDataHelper(user, body) {
     total = assets.length;
   }
 
-  // Calculate summary metrics for all assets matching filter criteria
+  // Calculate summary metrics across status-independent filter criteria
   const allMatchingForMetrics = await Asset.findAll({
-    where: whereClause,
+    where: statsWhereBase,
     attributes: ['id', 'status', 'type'],
     include: isRegularUser ? queryOptions.include : []
   });
@@ -291,6 +293,7 @@ async function getInventoryDataHelper(user, body) {
   const availableAssetsCount = allMatchingForMetrics.filter(a => a.status === 'available').length;
   const allocatedAssetsCount = allMatchingForMetrics.filter(a => a.status === 'allocated').length;
   const maintenanceAssetsCount = allMatchingForMetrics.filter(a => a.status === 'maintenance').length;
+  const retiredAssetsCount = allMatchingForMetrics.filter(a => a.status === 'retired').length;
 
   const typeMap = {};
   allMatchingForMetrics.forEach(a => {
@@ -306,6 +309,7 @@ async function getInventoryDataHelper(user, body) {
     availableAssetsCount,
     allocatedAssetsCount,
     maintenanceAssetsCount,
+    retiredAssetsCount,
     typeBreakdownData
   };
 
