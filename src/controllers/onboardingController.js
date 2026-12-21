@@ -52,6 +52,8 @@ async function listOnboarding(req, res) {
       whereClause.location_id = myLocId;
     }
 
+    const statsWhereBase = { ...whereClause };
+
     if (status === 'completed') {
       whereClause.status = 'completed';
     } else if (status === 'active') {
@@ -89,10 +91,23 @@ async function listOnboarding(req, res) {
 
     const roles = await Role.findAll({ order: [['name', 'ASC']] });
 
+    const [activePipelineCount, completedCount, emailQueueCount, totalOnboardingCount] = await Promise.all([
+      OnboardingRequest.count({ where: { ...statsWhereBase, status: { [Op.ne]: 'completed' } } }),
+      OnboardingRequest.count({ where: { ...statsWhereBase, status: 'completed' } }),
+      EmailCreationRequest.count(),
+      OnboardingRequest.count({ where: statsWhereBase })
+    ]);
+
     return res.json({
       requests,
       locations,
       roles,
+      stats: {
+        activePipeline: activePipelineCount,
+        completed: completedCount,
+        emailQueue: emailQueueCount,
+        totalOnboarding: totalOnboardingCount
+      },
       pagination: paginate ? {
         page,
         limit,
@@ -797,8 +812,21 @@ async function listEmailRequests(req, res) {
       total = requests.length;
     }
 
+    const [activePipelineCount, completedCount, emailQueueCount, totalOnboardingCount] = await Promise.all([
+      OnboardingRequest.count({ where: { status: { [OnboardingRequest.sequelize.Sequelize.Op.ne]: 'completed' } } }),
+      OnboardingRequest.count({ where: { status: 'completed' } }),
+      EmailCreationRequest.count(),
+      OnboardingRequest.count()
+    ]);
+
     return res.json({
       requests,
+      stats: {
+        activePipeline: activePipelineCount,
+        completed: completedCount,
+        emailQueue: emailQueueCount,
+        totalOnboarding: totalOnboardingCount
+      },
       pagination: paginate ? {
         page,
         limit,
