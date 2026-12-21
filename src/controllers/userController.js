@@ -23,8 +23,22 @@ async function listUsers(req, res) {
         { model: Role, as: 'role' },
         { model: Location, as: 'location' },
         { model: User, as: 'reportingManager', attributes: ['id', 'name', 'email'] },
-        { model: User, as: 'generalManager', attributes: ['id', 'name', 'email'] }
+        { model: User, as: 'generalManager', attributes: ['id', 'name', 'email'] },
+        {
+          model: AssetAllocation,
+          as: 'allocations',
+          where: { status: 'active' },
+          required: false,
+          include: [
+            {
+              model: Asset,
+              as: 'asset',
+              attributes: ['id', 'asset_tag', 'name', 'brand', 'model', 'category', 'status']
+            }
+          ]
+        }
       ],
+      distinct: true,
       order: [['name', 'ASC']]
     };
 
