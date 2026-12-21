@@ -241,6 +241,8 @@ async function getAuditLogs(req, res) {
       whereClause.user_id = localUserIds;
     }
 
+    const statsWhereBase = { ...whereClause };
+
     if (actionFilter) {
       whereClause.action = { [Op.like]: `%${actionFilter}%` };
     }
@@ -267,8 +269,21 @@ async function getAuditLogs(req, res) {
       total = logs.length;
     }
 
+    const [totalEventsCount, loginCount, updateCount, createCount] = await Promise.all([
+      AuditLog.count({ where: statsWhereBase }),
+      AuditLog.count({ where: { ...statsWhereBase, action: { [Op.like]: '%LOGIN%' } } }),
+      AuditLog.count({ where: { ...statsWhereBase, action: { [Op.like]: '%UPDATE%' } } }),
+      AuditLog.count({ where: { ...statsWhereBase, action: { [Op.like]: '%CREATE%' } } })
+    ]);
+
     return res.json({
       logs,
+      stats: {
+        totalEvents: totalEventsCount,
+        logins: loginCount,
+        updates: updateCount,
+        creates: createCount
+      },
       pagination: paginate ? {
         page,
         limit,
