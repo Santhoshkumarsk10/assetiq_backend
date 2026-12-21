@@ -37,6 +37,33 @@ async function listUsers(req, res) {
       whereClause.location_id = req.body.location_id;
     }
 
+    // Scope base where clause for KPI stats (before status/role/search filters)
+    const statsWhereBase = { ...whereClause };
+
+    if (req.body.role_id) {
+      whereClause.role_id = req.body.role_id;
+    }
+
+    const statusFilter = req.body.status;
+    if (statusFilter === 'active' || statusFilter === 'Active') {
+      whereClause.status = 'active';
+    } else if (statusFilter === 'resigned' || statusFilter === 'Resigned') {
+      whereClause.status = 'resigned';
+    } else if (statusFilter === 'MFA Pending') {
+      whereClause.mfa_enabled = true;
+      whereClause[Op.and] = [
+        ...(whereClause[Op.and] || []),
+        { [Op.or]: [{ mfa_secret: null }, { mfa_secret: '' }] }
+      ];
+    } else if (statusFilter === 'MFA Active') {
+      whereClause.mfa_enabled = true;
+      whereClause[Op.and] = [
+        ...(whereClause[Op.and] || []),
+        { mfa_secret: { [Op.ne]: null } },
+        { mfa_secret: { [Op.ne]: '' } }
+      ];
+    }
+
     if (search) {
       whereClause[Op.or] = [
         { name: { [Op.like]: `%${search}%` } },
@@ -46,6 +73,22 @@ async function listUsers(req, res) {
     }
 
     queryOptions.where = whereClause;
+
+    const [totalUsersCount, activeUsersCount, mfaProtectedCount, resignedUsersCount] = await Promise.all([
+      User.count({ where: statsWhereBase }),
+      User.count({ where: { ...statsWhereBase, status: 'active' } }),
+      User.count({
+        where: {
+          ...statsWhereBase,
+          mfa_enabled: true,
+          [Op.and]: [
+            { mfa_secret: { [Op.ne]: null } },
+            { mfa_secret: { [Op.ne]: '' } }
+          ]
+        }
+      }),
+      User.count({ where: { ...statsWhereBase, status: 'resigned' } })
+    ]);
 
     let users, total;
     if (paginate) {
@@ -81,6 +124,13 @@ async function listUsers(req, res) {
       users: safeUsers,
       roles,
       locations,
+      stats: {
+        totalUsers: totalUsersCount,
+        activeUsers: activeUsersCount,
+        mfaProtected: mfaProtectedCount,
+        mfaPct: totalUsersCount > 0 ? Math.round((mfaProtectedCount / totalUsersCount) * 100) : 0,
+        resignedUsers: resignedUsersCount
+      },
       pagination: paginate ? {
         page,
         limit,
