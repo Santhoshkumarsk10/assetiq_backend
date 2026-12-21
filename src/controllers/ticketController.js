@@ -166,6 +166,8 @@ async function listTickets(req, res) {
     }
     // Super Admin / Admin: no filter (global)
 
+    const statsWhereBase = { ...whereClause };
+
     if (status) whereClause.status = status;
     if (priority) whereClause.priority = priority;
     if (category) whereClause.category = category;
@@ -204,9 +206,9 @@ async function listTickets(req, res) {
       });
     }
 
-    // Calculate summary metrics for tickets matching filter criteria
+    // Calculate summary metrics across role scope (independent of active status/priority filters)
     const allMatchingForMetrics = await Ticket.findAll({
-      where: whereClause,
+      where: statsWhereBase,
       attributes: ['id', 'status', 'priority']
     });
 
