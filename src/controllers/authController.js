@@ -41,11 +41,12 @@ async function login(req, res) {
   const { loginIdentifier, password } = req.body;
 
   if (!loginIdentifier || !password) {
-    return res.status(400).json({ error: 'Email/Phone and Password are required.' });
+    return res.status(400).json({ error: 'Email/Username and Password are required.' });
   }
 
-  if (!isValidEmail(loginIdentifier) && !isValidPhone(loginIdentifier)) {
-    return res.status(400).json({ error: 'Invalid email or phone format.' });
+  const trimmedIdentifier = String(loginIdentifier).trim();
+  if (trimmedIdentifier.length < 2) {
+    return res.status(400).json({ error: 'Invalid email, username, or phone format.' });
   }
 
   if (!isValidSha256(password)) {
@@ -53,12 +54,13 @@ async function login(req, res) {
   }
 
   try {
-    // Find user by email or phone
+    // Find user by email, username (name), or phone
     const user = await User.findOne({
       where: {
         [User.sequelize.Sequelize.Op.or]: [
-          { email: loginIdentifier },
-          { phone: loginIdentifier }
+          { email: trimmedIdentifier.toLowerCase() },
+          { name: trimmedIdentifier },
+          { phone: trimmedIdentifier }
         ]
       },
       include: [
@@ -574,8 +576,54 @@ async function updateProfile(req, res) {
   }
 }
 
+/**
+ * Check if an account exists for the given email before password step
+ */
+async function checkEmail(req, res) {
+  const rawIdentifier = req.body.email || req.body.loginIdentifier || '';
+  const trimmed = String(rawIdentifier).trim();
+
+  if (!trimmed || trimmed.length < 2) {
+    return res.status(400).json({ exists: false, error: 'Please enter a valid email address or username.' });
+  }
+
+  try {
+    const user = await User.findOne({
+      where: {
+        [User.sequelize.Sequelize.Op.or]: [
+          { email: trimmed.toLowerCase() },
+          { name: trimmed },
+          { phone: trimmed }
+        ]
+      },
+      attributes: ['id', 'name', 'email', 'status', 'mfa_enabled']
+    });
+
+    if (!user) {
+      return res.status(404).json({ exists: false, error: 'No account found with this email or username.' });
+    }
+
+    if (user.status === 'resigned') {
+      return res.status(403).json({ exists: false, error: 'This account has been deactivated. Contact your administrator.' });
+    }
+
+    return res.json({
+      exists: true,
+      user: {
+        name: user.name,
+        email: user.email,
+        mfaEnabled: Boolean(user.mfa_enabled)
+      }
+    });
+  } catch (error) {
+    console.error('Check email error:', error);
+    return res.status(500).json({ exists: false, error: 'Internal server error checking account.' });
+  }
+}
+
 module.exports = {
   login,
+  checkEmail,
   logout,
   me,
   verifyMfa,

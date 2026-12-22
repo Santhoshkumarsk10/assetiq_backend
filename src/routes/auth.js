@@ -4,6 +4,7 @@ const authController = require('../controllers/authController');
 const { authenticate } = require('../middleware/authMiddleware');
 
 router.post('/login', authController.login);
+router.post('/check-email', authController.checkEmail);
 router.post('/logout', authenticate, authController.logout);
 router.post('/me', authenticate, authController.me);
 router.post('/mfa/verify', authController.verifyMfa);
