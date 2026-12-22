@@ -689,6 +689,16 @@ async function runAutoMigrations() {
       });
     }
 
+    // 17. Add is_active column to locations if missing
+    if (!locationTableInfo.is_active) {
+      console.log('[MIGRATION] Adding is_active column to locations...');
+      await queryInterface.addColumn('locations', 'is_active', {
+        type: sequelize.Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: true
+      });
+    }
+
   } catch (error) {
     console.error('[MIGRATION ERROR] Failed to run auto-migrations:', error.message);
   }

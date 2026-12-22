@@ -24,6 +24,11 @@ const Location = sequelize.define('Location', {
   image: {
     type: DataTypes.TEXT('long'),
     allowNull: true
+  },
+  is_active: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true
   }
 }, {
   timestamps: true,
