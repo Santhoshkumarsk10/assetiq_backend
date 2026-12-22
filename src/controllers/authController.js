@@ -345,12 +345,37 @@ async function forgotPassword(req, res) {
       return res.status(403).json({ error: 'This user account is inactive.' });
     }
 
-    // Generate cryptographically random 6-digit OTP, store SHA-256 hash + 0 failed attempts (10 min expiry)
+    // Progressive resend cooldown: 30s -> 60s -> 120s -> 300s
+    const RESEND_COOLDOWNS_SEC = [30, 60, 120, 300];
+    const nowMs = Date.now();
+    let nextResendCount = 0;
+
+    if (user.reset_token && user.reset_token_expiry && new Date(user.reset_token_expiry) > new Date()) {
+      const parts = String(user.reset_token).split(':');
+      const prevResendCount = parseInt(parts[2] || '0', 10);
+      const lastSentTs = parseInt(parts[3] || '0', 10);
+      if (lastSentTs > 0) {
+        const requiredWait = RESEND_COOLDOWNS_SEC[Math.min(prevResendCount, RESEND_COOLDOWNS_SEC.length - 1)];
+        const elapsedSec = Math.floor((nowMs - lastSentTs) / 1000);
+        if (elapsedSec < requiredWait) {
+          const remaining = requiredWait - elapsedSec;
+          return res.status(429).json({
+            error: `Please wait ${remaining}s before requesting another code.`,
+            retryAfter: remaining
+          });
+        }
+        nextResendCount = prevResendCount + 1;
+      }
+    }
+
+    const nextWaitSec = RESEND_COOLDOWNS_SEC[Math.min(nextResendCount, RESEND_COOLDOWNS_SEC.length - 1)];
+
+    // Generate cryptographically random 6-digit OTP, store SHA-256 hash + attempts + resendCount + lastSentTs
     const otp = crypto.randomInt(100000, 1000000).toString();
     const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
-    const expiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    const expiry = new Date(nowMs + 10 * 60 * 1000); // 10 minutes
 
-    user.reset_token = `${otpHash}:0`;
+    user.reset_token = `${otpHash}:0:${nextResendCount}:${nowMs}`;
     user.reset_token_expiry = expiry;
     await user.save();
 
@@ -382,7 +407,10 @@ async function forgotPassword(req, res) {
       req
     });
 
-    return res.json({ message: 'If that email exists in our system, a 6-digit verification code has been sent.' });
+    return res.json({
+      message: 'A 6-digit verification code has been sent to your email.',
+      retryAfter: nextWaitSec
+    });
   } catch (error) {
     console.error('Forgot password error:', error);
     return res.status(500).json({ error: 'Internal server error processing request.' });
@@ -404,7 +432,7 @@ async function validateStoredResetOtp(user, otp) {
     return { ok: false, status: 400, error: 'Verification code has expired. Please request a new one.' };
   }
 
-  const [storedHash, attemptsStr] = String(user.reset_token).split(':');
+  const [storedHash, attemptsStr, resendCountStr = '0', lastSentTsStr = '0'] = String(user.reset_token).split(':');
   const attempts = parseInt(attemptsStr || '0', 10);
 
   if (!storedHash || storedHash.length !== 64) {
@@ -429,7 +457,7 @@ async function validateStoredResetOtp(user, otp) {
       await user.save();
       return { ok: false, status: 429, error: 'Too many failed attempts. Please request a new code.' };
     }
-    user.reset_token = `${storedHash}:${nextAttempts}`;
+    user.reset_token = `${storedHash}:${nextAttempts}:${resendCountStr}:${lastSentTsStr}`;
     await user.save();
     return {
       ok: false,
