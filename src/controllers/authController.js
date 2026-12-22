@@ -338,8 +338,7 @@ async function forgotPassword(req, res) {
   try {
     const user = await User.findOne({ where: { email } });
     if (!user) {
-      // To prevent user enumeration, return 200 even if the user isn't found
-      return res.json({ message: 'If that email exists in our system, a 6-digit verification code has been sent.' });
+      return res.status(404).json({ error: 'No account found with this email address.' });
     }
 
     if (user.status !== 'active') {
