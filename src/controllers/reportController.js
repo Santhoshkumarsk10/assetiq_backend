@@ -574,8 +574,6 @@ async function getLicenseDataHelper(user, body) {
     whereClause.assigned_user_id = targetUserIds;
   }
 
-  if (status) whereClause.status = status;
-
   if (startDate || endDate) {
     whereClause.valid_until = {};
     if (startDate) whereClause.valid_until[Op.gte] = startDate;
@@ -589,6 +587,10 @@ async function getLicenseDataHelper(user, body) {
       { '$user.name$': { [Op.like]: `%${search}%` } }
     ];
   }
+
+  const statsWhereBase = { ...whereClause };
+
+  if (status) whereClause.status = status;
 
   const queryOptions = {
     where: whereClause,
@@ -617,9 +619,9 @@ async function getLicenseDataHelper(user, body) {
     total = licenses.length;
   }
 
-  // Calculate summary metrics for licenses matching filter criteria
+  // Calculate summary metrics for licenses across status-independent filter criteria
   const allMatchingForMetrics = await SoftwareLicense.findAll({
-    where: whereClause,
+    where: statsWhereBase,
     attributes: ['id', 'status', 'software_name'],
     include: queryOptions.include,
     subQuery: false
