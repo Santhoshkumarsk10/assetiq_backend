@@ -223,6 +223,8 @@ async function getAuditLogs(req, res) {
 
     const search = req.body.search;
     const actionFilter = req.body.action;
+    const startDate = req.body.startDate;
+    const endDate = req.body.endDate;
 
     let queryOptions = {
       include: [{ model: User, as: 'user', attributes: ['id', 'name', 'email'] }],
@@ -245,6 +247,12 @@ async function getAuditLogs(req, res) {
 
     if (actionFilter) {
       whereClause.action = { [Op.like]: `%${actionFilter}%` };
+    }
+
+    if (startDate || endDate) {
+      whereClause.created_at = {};
+      if (startDate) whereClause.created_at[Op.gte] = new Date(startDate);
+      if (endDate) whereClause.created_at[Op.lte] = new Date(endDate + 'T23:59:59');
     }
 
     if (search) {
