@@ -152,6 +152,7 @@ async function raiseTicket(req, res) {
 async function listTickets(req, res) {
   try {
     const { page = 1, search, status, priority, category } = req.body;
+    const paginate = req.body.paginate !== false;
     const limit = Math.min(parseInt(req.body.limit) || 15, 200); // M-08: cap at 200
     const roleName = req.user.role_name;
     const offset = (page - 1) * limit;
@@ -178,7 +179,7 @@ async function listTickets(req, res) {
       ];
     }
 
-    const { count, rows } = await Ticket.findAndCountAll({
+    const queryOptions = {
       where: whereClause,
       include: [
         { model: Location, as: 'location', attributes: ['id', 'name'] },
@@ -188,9 +189,13 @@ async function listTickets(req, res) {
         { model: User, as: 'assignee', attributes: ['id', 'name', 'email'] }
       ],
       order: [['created_at', 'DESC']],
-      limit: parseInt(limit),
-      offset: parseInt(offset)
-    });
+    };
+    if (paginate) {
+      queryOptions.limit = parseInt(limit);
+      queryOptions.offset = parseInt(offset);
+    }
+
+    const { count, rows } = await Ticket.findAndCountAll(queryOptions);
 
     // Also return IT Admins / Admins list for assignment dropdown
     let admins = [];

@@ -567,14 +567,27 @@ async function verifyOffboardReturn(req, res) {
 async function listOffboardingQueue(req, res) {
   const isLocationAdmin = req.user.role_name === 'Location Admin';
   const myLocId = req.user.location_id;
+  const { search, location_id } = req.body || {};
 
   try {
+    const { Op } = User.sequelize.Sequelize;
     let whereClause = {
       status: 'resigned'
     };
 
     if (isLocationAdmin) {
       whereClause.location_id = myLocId;
+    } else if (location_id) {
+      whereClause.location_id = location_id;
+    }
+
+    if (search) {
+      whereClause[Op.or] = [
+        { name: { [Op.like]: `%${search}%` } },
+        { email: { [Op.like]: `%${search}%` } },
+        { employee_id: { [Op.like]: `%${search}%` } },
+        { department: { [Op.like]: `%${search}%` } }
+      ];
     }
 
     const resignedUsers = await User.findAll({

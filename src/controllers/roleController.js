@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Role, Permission, User } = require('../models');
 const { logAction } = require('../utils/auditLogger');
 
@@ -11,7 +12,24 @@ async function listRoles(req, res) {
     const limit = Math.min(parseInt(req.body.limit) || 10, 200);
     const offset = (page - 1) * limit;
 
+    const roleSearch = typeof req.body.roleSearch === 'string' ? req.body.roleSearch.trim() : '';
+    const permSearch = typeof req.body.permSearch === 'string' ? req.body.permSearch.trim() : '';
+    const paginatePerms = req.body.paginatePerms === true || req.body.permPage !== undefined;
+    const permPage = parseInt(req.body.permPage) || 1;
+    const permLimit = Math.min(parseInt(req.body.permLimit) || 10, 200);
+    const permOffset = (permPage - 1) * permLimit;
+
+    const roleWhere = roleSearch
+      ? {
+          [Op.or]: [
+            { name: { [Op.like]: `%${roleSearch}%` } },
+            { description: { [Op.like]: `%${roleSearch}%` } }
+          ]
+        }
+      : undefined;
+
     let queryOptions = {
+      ...(roleWhere ? { where: roleWhere } : {}),
       include: [
         {
           model: Permission,
@@ -19,6 +37,7 @@ async function listRoles(req, res) {
           through: { attributes: [] } // hide join table details
         }
       ],
+      distinct: true,
       order: [['id', 'ASC']]
     };
 
@@ -34,9 +53,48 @@ async function listRoles(req, res) {
       total = roles.length;
     }
 
-    const permissions = await Permission.findAll({
-      order: [['id', 'ASC']]
-    });
+    const permWhere = permSearch
+      ? {
+          [Op.or]: [
+            { name: { [Op.like]: `%${permSearch}%` } },
+            { description: { [Op.like]: `%${permSearch}%` } }
+          ]
+        }
+      : undefined;
+
+    let permissions, permTotal;
+    if (paginatePerms) {
+      const permResult = await Permission.findAndCountAll({
+        ...(permWhere ? { where: permWhere } : {}),
+        order: [['id', 'ASC']],
+        limit: permLimit,
+        offset: permOffset
+      });
+      permissions = permResult.rows;
+      permTotal = permResult.count;
+    } else {
+      permissions = await Permission.findAll({
+        ...(permWhere ? { where: permWhere } : {}),
+        order: [['id', 'ASC']]
+      });
+      permTotal = permissions.length;
+    }
+
+    // Full-DB stats so KPI cards & tab counts stay accurate regardless of search/pagination
+    const [allDbRoles, totalPermissionsCount] = await Promise.all([
+      Role.findAll({
+        include: [{ model: Permission, as: 'permissions', attributes: ['id'], through: { attributes: [] } }]
+      }),
+      Permission.count()
+    ]);
+    const totalRolesCount = allDbRoles.length;
+    const totalAssigned = allDbRoles.reduce((acc, r) => acc + (r.permissions?.length || 0), 0);
+    const coveragePct = totalRolesCount > 0 && totalPermissionsCount > 0
+      ? Math.round((totalAssigned / (totalRolesCount * totalPermissionsCount)) * 100)
+      : 0;
+    const fullAccessCount = allDbRoles.filter(
+      (r) => totalPermissionsCount > 0 && (r.permissions?.length || 0) === totalPermissionsCount
+    ).length;
 
     return res.json({
       roles,
@@ -46,7 +104,19 @@ async function listRoles(req, res) {
         limit,
         total,
         totalPages: Math.ceil(total / limit)
-      } : null
+      } : null,
+      permPagination: paginatePerms ? {
+        page: permPage,
+        limit: permLimit,
+        total: permTotal,
+        totalPages: Math.ceil(permTotal / permLimit)
+      } : null,
+      stats: {
+        totalRoles: totalRolesCount,
+        totalPermissions: totalPermissionsCount,
+        coveragePct,
+        fullAccessCount
+      }
     });
   } catch (error) {
     console.error('Error listing roles and permissions:', error);
