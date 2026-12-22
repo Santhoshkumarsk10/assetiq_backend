@@ -359,10 +359,6 @@ async function getAllocationDataHelper(user, body) {
     assetWhere.location_id = location_id;
   }
 
-  if (status) {
-    allocationWhere.status = status;
-  }
-
   if (startDate || endDate) {
     allocationWhere.allocated_at = {};
     if (startDate) allocationWhere.allocated_at[Op.gte] = new Date(startDate);
@@ -379,9 +375,16 @@ async function getAllocationDataHelper(user, body) {
     ];
   }
 
+  const statsWhereBase = { ...allocationWhere };
+
+  if (status) {
+    allocationWhere.status = status;
+  }
+
   const queryOptions = {
     where: allocationWhere,
     distinct: true,
+    subQuery: false,
     include: [
       {
         model: Asset,
@@ -415,7 +418,25 @@ async function getAllocationDataHelper(user, body) {
     total = allocations.length;
   }
 
-  const summary = { total };
+  const allMatchingForMetrics = await AssetAllocation.findAll({
+    where: statsWhereBase,
+    attributes: ['id', 'status', 'user_id'],
+    subQuery: false,
+    include: queryOptions.include
+  });
+
+  const totalAllocationsCount = allMatchingForMetrics.length;
+  const activeAllocationsCount = allMatchingForMetrics.filter(a => a.status === 'active').length;
+  const returnedAllocationsCount = allMatchingForMetrics.filter(a => a.status === 'returned').length;
+  const uniqueEmployeesCount = new Set(allMatchingForMetrics.map(a => a.user_id).filter(Boolean)).size;
+
+  const summary = {
+    total,
+    totalAllocationsCount,
+    activeAllocationsCount,
+    returnedAllocationsCount,
+    uniqueEmployeesCount
+  };
 
   return { allocations, total, summary };
 }
