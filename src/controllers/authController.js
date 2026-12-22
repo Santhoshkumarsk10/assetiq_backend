@@ -323,10 +323,10 @@ async function verifyMfa(req, res) {
 }
 
 /**
- * Request Password Reset (Forgot Password)
+ * Request Password Reset (6-Digit Email OTP)
  */
 async function forgotPassword(req, res) {
-  const { email } = req.body;
+  const email = String(req.body.email || '').trim().toLowerCase();
   if (!email) {
     return res.status(400).json({ error: 'Email is required.' });
   }
@@ -339,40 +339,38 @@ async function forgotPassword(req, res) {
     const user = await User.findOne({ where: { email } });
     if (!user) {
       // To prevent user enumeration, return 200 even if the user isn't found
-      return res.json({ message: 'If that email exists in our system, a password reset link has been sent.' });
+      return res.json({ message: 'If that email exists in our system, a 6-digit verification code has been sent.' });
     }
 
     if (user.status !== 'active') {
       return res.status(403).json({ error: 'This user account is inactive.' });
     }
 
-    // Generate secure token
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiry = new Date(Date.now() + 3600000); // 1 hour
+    // Generate cryptographically random 6-digit OTP, store SHA-256 hash + 0 failed attempts (10 min expiry)
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
+    const expiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-    user.reset_token = token;
+    user.reset_token = `${otpHash}:0`;
     user.reset_token_expiry = expiry;
     await user.save();
 
-    // Prepare email content
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
-    const resetUrl = `${frontendUrl}/reset-password?token=${token}`;
-
     const mailHtml = `
-      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
-        <h2 style="color: #0f172a;">Reset Your Aux AssetCare Password</h2>
-        <p style="color: #475569;">You are receiving this email because you requested a password reset for your Aux AssetCare account.</p>
-        <p style="color: #475569;">Click the button below to reset your password. This link is valid for 1 hour.</p>
-        <div style="margin: 24px 0;">
-          <a href="${resetUrl}" style="background-color: #10b981; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Reset Password</a>
+      <div style="font-family: Inter, sans-serif; max-width: 560px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff;">
+        <h2 style="color: #0B1730; margin: 0 0 12px;">Password Reset Verification Code</h2>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px;">
+          Use the 6-digit code below to reset your Aux AssetCare password. This code is valid for <strong>10 minutes</strong>.
+        </p>
+        <div style="margin: 24px 0; padding: 18px; background: #F4F6FA; border: 1px dashed #0D9488; border-radius: 12px; text-align: center;">
+          <span style="font-size: 32px; font-weight: 800; letter-spacing: 0.3em; color: #0B1730; font-family: monospace;">${otp}</span>
         </div>
-        <p style="color: #64748b; font-size: 12px;">If you did not request a password reset, you can safely ignore this email.</p>
+        <p style="color: #64748b; font-size: 12px; margin: 0;">If you did not request a password reset, you can safely ignore this email.</p>
       </div>
     `;
 
     await sendEmail({
       to: user.email,
-      subject: 'Aux AssetCare Password Reset Request',
+      subject: 'Aux AssetCare — Your 6-Digit Password Reset Code',
       html: mailHtml
     });
 
@@ -381,11 +379,11 @@ async function forgotPassword(req, res) {
       action: 'USER_PASSWORD_RESET_REQUEST',
       entityType: 'User',
       entityId: user.id,
-      details: `Password reset requested for email: ${user.email}`,
+      details: `Password reset OTP requested for email: ${user.email}`,
       req
     });
 
-    return res.json({ message: 'If that email exists in our system, a password reset link has been sent.' });
+    return res.json({ message: 'If that email exists in our system, a 6-digit verification code has been sent.' });
   } catch (error) {
     console.error('Forgot password error:', error);
     return res.status(500).json({ error: 'Internal server error processing request.' });
@@ -393,37 +391,132 @@ async function forgotPassword(req, res) {
 }
 
 /**
- * Reset Password using Token
+ * Helper to verify hashed 6-digit reset OTP with max 5 attempts & 10-min expiry
+ */
+async function validateStoredResetOtp(user, otp) {
+  if (!user || !user.reset_token || !user.reset_token_expiry) {
+    return { ok: false, status: 400, error: 'Invalid or expired verification code.' };
+  }
+
+  if (new Date(user.reset_token_expiry) <= new Date()) {
+    user.reset_token = null;
+    user.reset_token_expiry = null;
+    await user.save();
+    return { ok: false, status: 400, error: 'Verification code has expired. Please request a new one.' };
+  }
+
+  const [storedHash, attemptsStr] = String(user.reset_token).split(':');
+  const attempts = parseInt(attemptsStr || '0', 10);
+
+  if (!storedHash || storedHash.length !== 64) {
+    return { ok: false, status: 400, error: 'Invalid verification code.' };
+  }
+
+  if (attempts >= 5) {
+    user.reset_token = null;
+    user.reset_token_expiry = null;
+    await user.save();
+    return { ok: false, status: 429, error: 'Too many failed attempts. Please request a new code.' };
+  }
+
+  const incomingHash = crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
+  const match = crypto.timingSafeEqual(Buffer.from(storedHash, 'hex'), Buffer.from(incomingHash, 'hex'));
+
+  if (!match) {
+    const nextAttempts = attempts + 1;
+    if (nextAttempts >= 5) {
+      user.reset_token = null;
+      user.reset_token_expiry = null;
+      await user.save();
+      return { ok: false, status: 429, error: 'Too many failed attempts. Please request a new code.' };
+    }
+    user.reset_token = `${storedHash}:${nextAttempts}`;
+    await user.save();
+    return {
+      ok: false,
+      status: 400,
+      error: `Invalid verification code. ${5 - nextAttempts} attempt${5 - nextAttempts === 1 ? '' : 's'} remaining.`
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Verify 6-Digit Password Reset OTP (step before entering new password)
+ */
+async function verifyResetOtp(req, res) {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const otp = String(req.body.otp || '').trim();
+
+  if (!isValidEmail(email) || !/^\d{6}$/.test(otp)) {
+    return res.status(400).json({ valid: false, error: 'Valid email and 6-digit verification code are required.' });
+  }
+
+  try {
+    const user = await User.findOne({ where: { email } });
+    if (!user || user.status !== 'active') {
+      return res.status(400).json({ valid: false, error: 'Invalid or expired verification code.' });
+    }
+
+    const check = await validateStoredResetOtp(user, otp);
+    if (!check.ok) {
+      return res.status(check.status).json({ valid: false, error: check.error });
+    }
+
+    return res.json({ valid: true, message: 'Verification code confirmed.' });
+  } catch (error) {
+    console.error('Verify reset OTP error:', error);
+    return res.status(500).json({ valid: false, error: 'Internal server error verifying code.' });
+  }
+}
+
+/**
+ * Reset Password using 6-Digit OTP (or legacy Token)
  */
 async function resetPassword(req, res) {
-  const { token, newPassword } = req.body;
-  if (!token || !newPassword) {
-    return res.status(400).json({ error: 'Token and new password are required.' });
-  }
+  const { token, email, otp, newPassword } = req.body;
 
-  if (!isValidResetToken(token)) {
-    return res.status(400).json({ error: 'Invalid or expired password reset token.' });
-  }
-
-  if (!isValidSha256(newPassword)) {
+  if (!newPassword || !isValidSha256(newPassword)) {
     return res.status(400).json({ error: 'Invalid password format.' });
   }
 
   try {
-    const { Op } = require('sequelize');
-    const user = await User.findOne({
-      where: {
-        reset_token: token,
-        reset_token_expiry: { [Op.gt]: new Date() }
+    let user = null;
+
+    if (email && otp) {
+      const normalizedEmail = String(email).trim().toLowerCase();
+      if (!isValidEmail(normalizedEmail) || !/^\d{6}$/.test(String(otp).trim())) {
+        return res.status(400).json({ error: 'Valid email and 6-digit verification code are required.' });
       }
-    });
-
-    if (!user) {
-      return res.status(400).json({ error: 'Invalid or expired password reset token.' });
-    }
-
-    if (user.status !== 'active') {
-      return res.status(403).json({ error: 'This user account is inactive.' });
+      user = await User.findOne({ where: { email: normalizedEmail } });
+      if (!user) {
+        return res.status(400).json({ error: 'Invalid or expired verification code.' });
+      }
+      if (user.status !== 'active') {
+        return res.status(403).json({ error: 'This user account is inactive.' });
+      }
+      const check = await validateStoredResetOtp(user, otp);
+      if (!check.ok) {
+        return res.status(check.status).json({ error: check.error });
+      }
+    } else {
+      if (!token || !isValidResetToken(token)) {
+        return res.status(400).json({ error: 'Invalid or expired password reset token.' });
+      }
+      const { Op } = require('sequelize');
+      user = await User.findOne({
+        where: {
+          reset_token: token,
+          reset_token_expiry: { [Op.gt]: new Date() }
+        }
+      });
+      if (!user) {
+        return res.status(400).json({ error: 'Invalid or expired password reset token.' });
+      }
+      if (user.status !== 'active') {
+        return res.status(403).json({ error: 'This user account is inactive.' });
+      }
     }
 
     // Hash and update
@@ -438,7 +531,7 @@ async function resetPassword(req, res) {
       action: 'USER_PASSWORD_RESET_SUCCESS',
       entityType: 'User',
       entityId: user.id,
-      details: `Password reset successfully via token for user: ${user.email}`,
+      details: `Password reset successfully for user: ${user.email}`,
       req
     });
 
@@ -600,7 +693,7 @@ async function checkEmail(req, res) {
     });
 
     if (!user) {
-      return res.status(404).json({ exists: false, error: 'No account found with this email or username.' });
+      return res.json({ exists: false, error: 'No account found with this email or username.' });
     }
 
     if (user.status === 'resigned') {
@@ -628,6 +721,7 @@ module.exports = {
   me,
   verifyMfa,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   changePassword,
   updateProfile
