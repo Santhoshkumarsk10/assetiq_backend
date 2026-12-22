@@ -29,11 +29,13 @@ async function listLocations(req, res) {
 
     queryOptions.where = whereClause;
 
-    const [totalLocationsCount, withDialCodeCount, withAddressCount] = await Promise.all([
+    const [totalLocationsCount, withDialCodeCount, withAddressCount, allCodes] = await Promise.all([
       Location.count(),
       Location.count({ where: { country_code: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } } }),
-      Location.count({ where: { address: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } } })
+      Location.count({ where: { address: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } } }),
+      Location.findAll({ attributes: ['country_code'], raw: true })
     ]);
+    const uniqueCodesCount = new Set(allCodes.map((l) => l.country_code).filter(Boolean)).size;
 
     let locations, total;
     if (paginate) {
@@ -51,8 +53,10 @@ async function listLocations(req, res) {
       locations,
       stats: {
         totalLocations: totalLocationsCount,
+        activeOffices: totalLocationsCount,
         withDialCode: withDialCodeCount,
-        withAddress: withAddressCount
+        withAddress: withAddressCount,
+        uniqueCodes: uniqueCodesCount
       },
       pagination: paginate ? {
         page,
