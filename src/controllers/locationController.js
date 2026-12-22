@@ -12,6 +12,7 @@ async function listLocations(req, res) {
     const offset = (page - 1) * limit;
 
     const search = req.body.search;
+    const status = req.body.status; // 'active' | 'inactive'
 
     let queryOptions = {
       order: [['name', 'ASC']]
@@ -27,10 +28,18 @@ async function listLocations(req, res) {
       ];
     }
 
+    if (status === 'active') {
+      whereClause.is_active = true;
+    } else if (status === 'inactive') {
+      whereClause.is_active = false;
+    }
+
     queryOptions.where = whereClause;
 
-    const [totalLocationsCount, withDialCodeCount, withAddressCount, allCodes] = await Promise.all([
+    const [totalLocationsCount, activeOfficesCount, inactiveOfficesCount, withDialCodeCount, withAddressCount, allCodes] = await Promise.all([
       Location.count(),
+      Location.count({ where: { is_active: true } }),
+      Location.count({ where: { is_active: false } }),
       Location.count({ where: { country_code: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } } }),
       Location.count({ where: { address: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } } }),
       Location.findAll({ attributes: ['country_code'], raw: true })
@@ -53,7 +62,8 @@ async function listLocations(req, res) {
       locations,
       stats: {
         totalLocations: totalLocationsCount,
-        activeOffices: totalLocationsCount,
+        activeOffices: activeOfficesCount,
+        inactiveOffices: inactiveOfficesCount,
         withDialCode: withDialCodeCount,
         withAddress: withAddressCount,
         uniqueCodes: uniqueCodesCount
@@ -142,6 +152,9 @@ async function editLocation(req, res) {
     location.address = address;
     location.country_code = country_code !== undefined ? country_code : location.country_code;
     location.image = image !== undefined ? image : location.image;
+    if (req.body.is_active !== undefined) {
+      location.is_active = Boolean(req.body.is_active);
+    }
     await location.save();
 
     await logAction({

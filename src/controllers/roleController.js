@@ -14,6 +14,8 @@ async function listRoles(req, res) {
 
     const roleSearch = typeof req.body.roleSearch === 'string' ? req.body.roleSearch.trim() : '';
     const permSearch = typeof req.body.permSearch === 'string' ? req.body.permSearch.trim() : '';
+    const permRoleId = req.body.roleId ? parseInt(req.body.roleId) : null;
+    const permStatus = req.body.permStatus; // 'all' | 'enabled' | 'disabled'
     const paginatePerms = req.body.paginatePerms === true || req.body.permPage !== undefined;
     const permPage = parseInt(req.body.permPage) || 1;
     const permLimit = Math.min(parseInt(req.body.permLimit) || 10, 200);
@@ -53,7 +55,7 @@ async function listRoles(req, res) {
       total = roles.length;
     }
 
-    const permWhere = permSearch
+    let permWhere = permSearch
       ? {
           [Op.or]: [
             { name: { [Op.like]: `%${permSearch}%` } },
@@ -61,6 +63,19 @@ async function listRoles(req, res) {
           ]
         }
       : undefined;
+
+    if (permRoleId && (permStatus === 'enabled' || permStatus === 'disabled')) {
+      const targetRole = await Role.findByPk(permRoleId, {
+        include: [{ model: Permission, as: 'permissions', attributes: ['id'], through: { attributes: [] } }]
+      });
+      const assignedIds = (targetRole?.permissions || []).map(p => p.id);
+      const idFilter = permStatus === 'enabled'
+        ? { [Op.in]: assignedIds.length > 0 ? assignedIds : [-1] }
+        : { [Op.notIn]: assignedIds.length > 0 ? assignedIds : [-1] };
+      permWhere = permWhere
+        ? { [Op.and]: [permWhere, { id: idFilter }] }
+        : { id: idFilter };
+    }
 
     let permissions, permTotal;
     if (paginatePerms) {
