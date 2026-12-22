@@ -448,7 +448,6 @@ async function getTicketDataHelper(user, body) {
 
   if (category) whereClause.category = category;
   if (priority) whereClause.priority = priority;
-  if (status) whereClause.status = status;
 
   if (startDate || endDate) {
     whereClause.created_at = {};
@@ -466,9 +465,14 @@ async function getTicketDataHelper(user, body) {
     ];
   }
 
+  const statsWhereBase = { ...whereClause };
+
+  if (status) whereClause.status = status;
+
   const queryOptions = {
     where: whereClause,
     distinct: true,
+    subQuery: false,
     include: [
       { model: Location, as: 'location', attributes: ['id', 'name'] },
       { model: Asset, as: 'asset', attributes: ['id', 'asset_tag', 'name', 'type'] },
@@ -491,10 +495,15 @@ async function getTicketDataHelper(user, body) {
     total = tickets.length;
   }
 
-  // Calculate summary metrics for tickets matching filter criteria
+  // Calculate summary metrics for tickets across status-independent filter criteria
   const allMatchingForMetrics = await Ticket.findAll({
-    where: whereClause,
-    attributes: ['id', 'status', 'priority']
+    where: statsWhereBase,
+    attributes: ['id', 'status', 'priority'],
+    subQuery: false,
+    include: search ? [
+      { model: User, as: 'reporter', attributes: [] },
+      { model: User, as: 'assignee', attributes: [] }
+    ] : []
   });
 
   const totalTicketsCount = allMatchingForMetrics.length;
