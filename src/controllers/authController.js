@@ -574,8 +574,48 @@ async function updateProfile(req, res) {
   }
 }
 
+/**
+ * Check if an account exists for the given email before password step
+ */
+async function checkEmail(req, res) {
+  const rawEmail = req.body.email || req.body.loginIdentifier || '';
+  const normalizedEmail = String(rawEmail).trim().toLowerCase();
+
+  if (!isValidEmail(normalizedEmail)) {
+    return res.status(400).json({ exists: false, error: 'Please enter a valid email address.' });
+  }
+
+  try {
+    const user = await User.findOne({
+      where: { email: normalizedEmail },
+      attributes: ['id', 'name', 'email', 'status', 'mfa_enabled']
+    });
+
+    if (!user) {
+      return res.status(404).json({ exists: false, error: 'No account found with this email address.' });
+    }
+
+    if (user.status === 'resigned') {
+      return res.status(403).json({ exists: false, error: 'This account has been deactivated. Contact your administrator.' });
+    }
+
+    return res.json({
+      exists: true,
+      user: {
+        name: user.name,
+        email: user.email,
+        mfaEnabled: Boolean(user.mfa_enabled)
+      }
+    });
+  } catch (error) {
+    console.error('Check email error:', error);
+    return res.status(500).json({ exists: false, error: 'Internal server error checking email.' });
+  }
+}
+
 module.exports = {
   login,
+  checkEmail,
   logout,
   me,
   verifyMfa,
